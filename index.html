@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#5b4bdb">
+<title>Tiempo de Pantallas</title>
+<style>
+:root{--bg:#f4f2ff;--card:#fff;--txt:#26233a;--soft:#77728f;--main:#5b4bdb}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif;background:var(--bg);color:var(--txt);padding:16px;max-width:1300px;margin:auto}
+header{text-align:center;margin:8px 0 18px}
+h1{font-size:1.7rem}
+#fecha{color:var(--soft)}#fecha::first-letter{text-transform:uppercase}#fecha{display:block}
+#estado{display:inline-block;margin-top:8px;font-size:.8rem;padding:5px 12px;border-radius:20px;background:#e6e3f5}
+#estado.ok{background:#d8f5e3;color:#146c38}
+#estado.mal{background:#ffe0e0;color:#a31d1d}
+#ninos{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr))}
+.nino{background:var(--card);border-radius:24px;padding:16px;box-shadow:0 6px 20px #3a2f8a14;border-top:8px solid var(--c)}
+.nombre{display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:1.35rem;font-weight:800}
+.avatar{width:42px;height:42px;border-radius:50%;background:var(--c);color:#fff;display:grid;place-items:center}
+.ap{border-radius:16px;background:#f7f6fc;padding:12px;margin-top:10px;border:2px solid transparent}
+.ap.activo{border-color:var(--c);background:#fff;box-shadow:0 0 0 4px color-mix(in srgb,var(--c) 18%,transparent)}
+.fila{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.titulo{font-weight:700;font-size:.95rem}
+.reloj{font-size:1.55rem;font-weight:800;font-variant-numeric:tabular-nums}
+.barra{height:9px;background:#e7e4f3;border-radius:9px;margin:8px 0;overflow:hidden}
+.barra i{display:block;height:100%;background:var(--c);border-radius:9px}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:10px 12px;cursor:pointer;background:#e9e6fa;color:var(--txt)}
+button:disabled{opacity:.4;cursor:default}
+.play{background:var(--c);color:#fff;flex:1}
+.extra{display:flex;gap:8px;margin-top:12px}
+.extra button{flex:1;font-size:.85rem}
+.botones{display:flex;gap:8px}
+dialog{border:0;border-radius:22px;padding:20px;width:min(340px,92vw);margin:auto;color:var(--txt)}
+dialog::backdrop{background:#1d1840aa}
+dialog h2{font-size:1.15rem;margin-bottom:12px;text-align:center}
+dialog .lista{display:grid;gap:8px}
+dialog input[type=password]{width:100%;font-size:2rem;text-align:center;letter-spacing:12px;padding:8px;border:2px solid #d9d5f0;border-radius:14px;margin-bottom:12px}
+footer{text-align:center;margin:22px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>⏱️ Tiempo de Pantallas</h1>
+  <div id="fecha"></div>
+  <div id="estado">Conectando…</div>
+</header>
+<main id="ninos"></main>
+<footer><button id="ajustes">⚙️ Ajustes</button></footer>
+<dialog id="dlg"></dialog>
+
+<script>
+/* ========= PEGUE AQUÍ SU DIRECCIÓN DE FIREBASE, entre las comillas ========= */
+const FIREBASE_URL = "https://tiempo-pantallas-5ca52-default-rtdb.firebaseio.com/";
+/* =========================================================================== */
+
+const CODIGO = atob("NzkwMQ==");
+const LIMITE = 7200; // 2 horas en segundos
+const NINOS = [["matthew","Matthew","#2f80ed"],["alice","Alice","#e5488b"],["amy","Amy","#8e44d9"],["samuel","Samuel","#12a37a"]];
+const NOMBRE = {pc:"💻 Computadora",cel:"📱 Celular",ps:"🎮 PlayStation",sw:"🕹️ Nintendo Switch"};
+const BASE = FIREBASE_URL.trim().replace(/\/+$/,"");
+const $ = s => document.querySelector(s);
+
+let dia = hoy(), datos = {}, config = {libre:false}, fuente = null, avisados = new Set(), listo = false;
+
+function hoy(){ return new Intl.DateTimeFormat("en-CA",{timeZone:"America/Costa_Rica"}).format(new Date()); }
+
+/* ---------- Guardado ---------- */
+const url = ruta => `${BASE}/familia/${ruta}.json`;
+async function leer(ruta){
+  if(!BASE) return JSON.parse(localStorage.getItem("tp:"+ruta)||"null");
+  const r = await fetch(url(ruta),{cache:"no-store"});
+  if(!r.ok) throw new Error(r.status);
+  return r.json();
+}
+async function escribir(ruta,valor){
+  if(!BASE){ localStorage.setItem("tp:"+ruta,JSON.stringify(valor)); return; }
+  const r = await fetch(url(ruta),{method:"PUT",body:JSON.stringify(valor)});
+  if(!r.ok) throw new Error(r.status);
+}
+function estado(texto,clase){ const e=$("#estado"); e.textContent=texto; e.className=clase||""; }
+
+async function sincronizar(){
+  const d = dia;
+  try{
+    const [a,b] = await Promise.all([leer("dias/"+d),leer("config")]);
+    if(d!==dia) return;
+    datos = a||{}; config = b||{libre:false}; listo = true;
+    BASE ? estado("🟢 Sincronizado en todos los dispositivos","ok")
+         : estado("🟡 Modo prueba: solo se guarda en este dispositivo");
+  }catch(e){ estado("🔴 Sin conexión, reintentando…","mal"); }
+  pintar();
+}
+function escuchar(){
+  if(!BASE) return;
+  if(fuente) fuente.close();
+  fuente = new EventSource(url("dias/"+dia));
+  fuente.addEventListener("put",sincronizar);
+  fuente.addEventListener("patch",sincronizar);
+}
+
+/* ---------- Cálculos ---------- */
+function ficha(d){
+  d = d||{};
+  return {uso:{pc:0,cel:0,con:0,...d.uso}, extra:{pc:0,cel:0,con:0,...d.extra},
+          activo:d.activo||null, inicio:d.inicio||0, consola:d.consola||null};
+}
+const grupo = ap => (ap==="ps"||ap==="sw") ? "con" : ap;
+const total = (f,g) => Math.max(0,LIMITE+f.extra[g]);
+function usado(f,g){
+  let u = f.uso[g];
+  if(f.activo && grupo(f.activo)===g) u += Math.max(0,(Date.now()-f.inicio)/1000);
+  return Math.min(u,total(f,g));
+}
+const queda = (f,g) => total(f,g)-usado(f,g);
+function detener(f){
+  if(!f.activo) return;
+  const g = grupo(f.activo);
+  f.uso[g] = usado(f,g); f.activo = null; f.inicio = 0;
+}
+function reloj(s){
+  s = Math.ceil(s);
+  return `${Math.floor(s/3600)}:${String(Math.floor(s/60)%60).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`;
+}
+
+/* Lee lo más reciente, aplica el cambio y guarda */
+async function cambiar(id,fn){
+  try{
+    const f = ficha(await leer(`dias/${dia}/${id}`));
+    fn(f);
+    await escribir(`dias/${dia}/${id}`,f);
+    if(!BASE){ datos[id]=f; await escribir("dias/"+dia,datos); }
+    await sincronizar();
+  }catch(e){ alert("No se pudo guardar. Revise la conexión a internet."); }
+}
+
+/* ---------- Ventanas ---------- */
+function ventana(titulo,opciones){
+  return new Promise(res=>{
+    const d=$("#dlg");
+    d.innerHTML=`<h2>${titulo}</h2><div class="lista"></div>`;
+    [...opciones,["Cancelar",null]].forEach(([t,v])=>{
+      const b=document.createElement("button");
+      b.textContent=t; b.onclick=()=>{d.close();res(v)};
+      d.querySelector(".lista").append(b);
+    });
+    d.oncancel=()=>res(null);
+    d.showModal();
+  });
+}
+function pedirCodigo(){
+  return new Promise(res=>{
+    const d=$("#dlg");
+    d.innerHTML=`<h2>🔒 Escriba el código</h2><form><input type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+      <div class="botones"><button type="button" id="no" style="flex:1">Cancelar</button><button style="flex:1;background:var(--main);color:#fff">Aceptar</button></div></form>`;
+    const i=d.querySelector("input");
+    d.querySelector("form").onsubmit=e=>{
+      e.preventDefault();
+      if(i.value===CODIGO){d.close();res(true)}
+      else{i.value="";d.querySelector("h2").textContent="❌ Código incorrecto"}
+    };
+    d.querySelector("#no").onclick=()=>{d.close();res(false)};
+    d.oncancel=()=>res(false);
+    d.showModal(); i.focus();
+  });
+}
+
+/* ---------- Acciones ---------- */
+async function alternar(id,ap){
+  if(!config.libre && !await pedirCodigo()) return;
+  const parar = ficha(datos[id]).activo===ap;
+  await cambiar(id,f=>{
+    detener(f);               // solo un aparato a la vez por niño
+    if(parar) return;
+    const g=grupo(ap);
+    if(g==="con"){ if(f.consola && f.consola!==ap) return; f.consola=ap; }
+    if(queda(f,g)<1) return;
+    f.activo=ap; f.inicio=Date.now(); avisados.delete(id+g);
+  });
+}
+async function transferir(id){
+  if(!await pedirCodigo()) return;
+  const libre = queda(ficha(datos[id]),"pc");
+  const op = [15,30,60].filter(m=>m*60<=libre).map(m=>[m+" minutos",m*60]);
+  if(libre>=1) op.push([`Todo (${reloj(libre)})`,Math.ceil(libre)]);
+  const s = await ventana(op.length?"Pasar de 💻 a 📱":"No queda tiempo de computadora",op);
+  if(!s) return;
+  await cambiar(id,f=>{
+    const seguia=f.activo; detener(f);
+    const m=Math.min(s,queda(f,"pc"));
+    f.extra.pc-=m; f.extra.cel+=m;
+    if(seguia && queda(f,grupo(seguia))>=1){ f.activo=seguia; f.inicio=Date.now(); }
+  });
+}
+async function modificar(id){
+  if(!await pedirCodigo()) return;
+  const g = await ventana("¿Qué quiere modificar?",[[NOMBRE.pc,"pc"],[NOMBRE.cel,"cel"],["🎮 Consola","con"],["🔁 Cambiar consola de hoy","cambio"],["♻️ Reiniciar todo el día","todo"]]);
+  if(!g) return;
+  if(g==="todo") return cambiar(id,f=>Object.assign(f,ficha(),{activo:null,inicio:0,consola:null}));
+  if(g==="cambio"){
+    const c = await ventana("Consola de hoy",[[NOMBRE.ps,"ps"],[NOMBRE.sw,"sw"]]);
+    if(c) await cambiar(id,f=>{detener(f); f.consola=c;});
+    return;
+  }
+  const m = await ventana("Ajustar tiempo",[["➕ 15 minutos",900],["➕ 30 minutos",1800],["➖ 15 minutos",-900],["➖ 30 minutos",-1800],["♻️ Reiniciar a 2 horas","r"]]);
+  if(!m) return;
+  await cambiar(id,f=>{
+    detener(f);
+    if(m==="r"){ f.uso[g]=0; f.extra[g]=0; return; }
+    // nunca restar más de lo que queda
+    f.extra[g]+=Math.max(m,-queda(f,g));
+  });
+}
+$("#ajustes").onclick=async()=>{
+  if(!await pedirCodigo()) return;
+  const v = await ventana(`Iniciar y pausar: ahora ${config.libre?"SIN":"CON"} código`,[["🔒 Pedir código",false],["🔓 Los niños pueden solos",true]]);
+  if(v===null) return;
+  try{ await escribir("config",{libre:v}); await sincronizar(); }
+  catch(e){ alert("No se pudo guardar."); }
+};
+
+/* ---------- Pantalla ---------- */
+function tarjeta(f,id,ap){
+  const g=grupo(ap), q=queda(f,g), activo=f.activo===ap;
+  const bloqueada = g==="con" && f.consola && f.consola!==ap;
+  const texto = bloqueada ? "Hoy usa la otra consola" : q<1 ? "Se acabó el tiempo" : activo ? "⏸ Pausar" : usado(f,g)>0 ? "▶ Continuar" : "▶ Iniciar";
+  return `<div class="ap ${activo&&q>=1?"activo":""}">
+    <div class="fila"><span class="titulo">${NOMBRE[ap]}</span><span class="reloj">${bloqueada?"—":reloj(q)}</span></div>
+    <div class="barra"><i style="width:${bloqueada||!total(f,g)?0:q/total(f,g)*100}%"></i></div>
+    <div class="botones"><button class="play" data-a="play" data-id="${id}" data-ap="${ap}" ${bloqueada||q<1||!listo?"disabled":""}>${texto}</button></div>
+  </div>`;
+}
+let ultimo="";
+function pintar(){
+  $("#fecha").textContent=new Intl.DateTimeFormat("es-CR",{timeZone:"America/Costa_Rica",weekday:"long",day:"numeric",month:"long"}).format(new Date());
+  const html=NINOS.map(([id,n,c])=>{
+    const f=ficha(datos[id]);
+    return `<section class="nino" style="--c:${c}">
+      <div class="nombre"><span class="avatar">${n[0]}</span>${n}</div>
+      ${["pc","cel","ps","sw"].map(a=>tarjeta(f,id,a)).join("")}
+      <div class="extra">
+        <button data-a="pasar" data-id="${id}" ${listo?"":"disabled"}>💻➜📱 Transferir</button>
+        <button data-a="editar" data-id="${id}" ${listo?"":"disabled"}>✏️ Modificar</button>
+      </div></section>`;
+  }).join("");
+  if(html!==ultimo){ $("#ninos").innerHTML=html; ultimo=html; }
+}
+$("#ninos").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-a]"); if(!b) return;
+  const {a,id,ap}=b.dataset;
+  if(a==="play") alternar(id,ap);
+  if(a==="pasar") transferir(id);
+  if(a==="editar") modificar(id);
+});
+
+/* ---------- Alarma ---------- */
+let audio;
+document.addEventListener("pointerdown",()=>{ audio=audio||new (window.AudioContext||window.webkitAudioContext)(); audio.resume(); });
+function sonar(){
+  if(!audio) return;
+  [0,.35,.7,1.05].forEach(t=>{
+    const o=audio.createOscillator(); o.frequency.value=880; o.connect(audio.destination);
+    o.start(audio.currentTime+t); o.stop(audio.currentTime+t+.2);
+  });
+}
+function tic(){
+  if(hoy()!==dia){ dia=hoy(); datos={}; listo=false; avisados.clear(); escuchar(); sincronizar(); }
+  NINOS.forEach(([id])=>{
+    const f=ficha(datos[id]); if(!f.activo) return;
+    const g=grupo(f.activo);
+    if(queda(f,g)<1 && !avisados.has(id+g)){ avisados.add(id+g); sonar(); }
+  });
+  pintar();
+}
+
+pintar(); sincronizar(); escuchar();
+setInterval(tic,500);
+setInterval(sincronizar,20000);
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ escuchar(); sincronizar(); } });
+</script>
+</body>
+</html>
