@@ -164,6 +164,8 @@ dialog{border-radius:var(--r);border:var(--borde);box-shadow:var(--sombra);max-h
 .muestra button{width:100%;font-size:.8rem;background:var(--main);color:#fff}
 .muestra.avt{background:var(--caja);color:var(--txt)}
 .muestra.avt svg{display:block;width:84px;height:84px;margin:0 auto 4px}
+.extra{flex-wrap:wrap}.extra button{flex:1 1 130px}
+#vista[data-v=persona]>.nino:first-of-type>.extra{grid-column:1/-1}
 </style>
 </head>
 <body>
@@ -555,7 +557,7 @@ function inicio(){
 }
 function persona([id,n,c]){
   const f=ficha(datos[id],id);
-  return `<section class="nino" style="--c:${c}">${cabeza(id,n,true)}<button data-a="avatar" data-id="${id}" style="width:100%">🐾 Elegir avatar</button>${fiesta(f)}
+  return `<section class="nino" style="--c:${c}">${cabeza(id,n,true)}<div class="extra" style="margin:0 0 4px"><button data-a="avatar" data-id="${id}">🐾 Elegir avatar</button><button data-x="miEstilo" data-id="${id}">🎨 Mi estilo</button><button data-x="irTienda" data-id="${id}">🛍️ Tienda</button></div>${fiesta(f)}
     ${Object.keys(NOMBRE).map(a=>tarjeta(f,id,a)).join("")}${libro(f,id)}
     <div class="extra"><button data-a="pasar" data-id="${id}" ${listo?"":"disabled"}>💻➜📱 Transferir tiempo</button></div></section>`;
 }
@@ -564,12 +566,12 @@ function pintar(){
   $("#fecha").textContent=new Intl.DateTimeFormat("es-CR",{timeZone:"America/Costa_Rica",weekday:"long",day:"numeric",month:"long"}).format(new Date());
   const s=Math.floor(faltaReinicio());
   $("#cuenta").textContent=`${Math.floor(s/3600)} h ${Math.floor(s/60)%60} min ${s%60} s`;
-  const menu=[["inicio","🏠 Inicio"],...NINOS.map(n=>[n[0],n[1],n[2]]),["stats","📊 Historial"],["papa","👨 Papá"]]
+  const menu=[["inicio","🏠 Inicio"],...NINOS.map(n=>[n[0],n[1],n[2]]),["tienda","🛍️ Tienda"],["stats","📊 Historial"],["papa","👨 Papá"]]
     .map(([id,t,c])=>`<button data-a="ir" data-id="${id}" class="${vista===id?"sel":""}" ${c?`style="--c:${c}"`:""}>${AVATARES[perfiles[id]]?dibujo(perfiles[id]):""}${t}</button>`).join("");
   if(menu!==ultimoMenu){ $("#menu").innerHTML=menu; ultimoMenu=menu; }
   const n=NINOS.find(n=>n[0]===vista);
   $("#vista").dataset.v = n ? "persona" : vista;
-  const html = n ? persona(n) : vista==="stats" ? estadisticas() : vista==="papa" ? panelPapa() : inicio();
+  const html = n ? persona(n) : vista==="stats" ? estadisticas() : vista==="papa" ? panelPapa() : vista==="tienda" ? tienda() : inicio();
   if(html!==ultimo){ $("#vista").innerHTML=html; ultimo=html; }
 }
 document.addEventListener("click",async e=>{
@@ -672,12 +674,14 @@ async function guardarAjustes(cambio){
 function resumen(id){
   const j=J(id), fechas=[...new Set([...Object.keys(historial),dia])].filter(d=>d<=dia).sort();
   let lec=0, monedas=0, ahorros=0, alcancia=0;
+  const semanas={}, sem = d => semanas[semanaDe(d)] ||= {lec:0,tareas:0,ahorro:0};
   for(const d of fechas){
     const r=registro(id,d), t=delDia(id,d);
+    sem(d).lec+=t.lec;
     lec+=t.lec; monedas+=Math.floor(t.lec/600);              // 1 moneda por cada 10 min leídos
     if(r && d<dia && !esLibre(id,d)){
       const f=ficha(r,id,d), fin=Date.parse(d+"T01:00:00-06:00")+86400000;
-      if(pantallas(t)<=14400){ ahorros++; monedas+=5; }      // usó 4 h o menos
+      if(pantallas(t)<=14400){ ahorros++; monedas+=5; sem(d).ahorro++; }      // usó 4 h o menos
       const sobra=["pc","cel","con"].reduce((s,g)=>s+Math.max(0,total(f,g)-usado(f,g,fin)),0);
       alcancia+=sobra*.25;                                   // guarda 1/4, sin tope ni vencimiento
     }
@@ -694,12 +698,23 @@ function resumen(id){
   }
   if(antes && mediodia(dia)-mediodia(antes)<=86400000) racha=seguidos;
   const hechas=Object.values(j.tareas).flatMap(o=>Object.values(o)).filter(t=>t.ok);
+  for(const [d,o] of Object.entries(j.tareas)) sem(d).tareas+=Object.values(o).filter(t=>t.ok).length;
+  const res={libros:libros.length,lec,ahorros,mejor,hechas:hechas.length};
+  for(const w of Object.values(semanas)) for(const [,,k,meta,c] of DESAFIOS) if(w[k]>=meta) monedas+=c;
+  for(const [,,k,meta,c] of LOGROS) if(res[k]>=meta) monedas+=c;
   monedas+=hechas.reduce((s,t)=>s+t.c,0)+j.bonus-j.gastado;
-  return {libros:libros.length,lec,monedas,ahorros,alcancia,racha,mejor,hechas:hechas.length,
+  return {...res,monedas,alcancia,racha,semana:semanas[semanaDe(dia)]||{lec:0,tareas:0,ahorro:0},
           nivel:1+Math.floor((lec/60+hechas.length*20)/120), avance:((lec/60+hechas.length*20)%120)/120};
 }
-const MEDALLAS = [["📘","Primer libro",r=>r.lec>=1800],["🐭","Ratón de biblioteca",r=>r.lec>=18000],
-  ["🐷","Maestro del ahorro",r=>r.ahorros>=5],["🏅","Semana perfecta",r=>r.mejor>=7],["🧹","Gran ayudante",r=>r.hechas>=20]];
+// [dibujo, nombre, dato, meta, monedas]
+const LOGROS = [["📘","Primer rato de lectura","lec",1800,5],["🐭","Ratón de biblioteca (5 h)","lec",18000,20],
+  ["📗","Primer libro","libros",1,10],["📚","5 libros","libros",5,25],["🏛️","15 libros","libros",15,50],
+  ["🧹","Primera tarea","hechas",1,5],["💪","20 tareas","hechas",20,20],["🦸","60 tareas","hechas",60,30],
+  ["🐷","5 días ahorrando","ahorros",5,15],["💰","20 días ahorrando","ahorros",20,30],
+  ["🔥","Racha de 3 días","mejor",3,10],["🏅","Semana perfecta","mejor",7,20]];
+// Desafíos que se renuevan cada lunes: [dibujo, nombre, dato, meta, monedas]
+const DESAFIOS = [["📖","Leer 2 horas","lec",7200,10],["🧽","10 tareas aprobadas","tareas",10,10],["⚖️","3 días usando 4 h o menos","ahorro",3,10]];
+const semanaDe = d => { const h=new Date(mediodia(d)); return new Date(h.getTime()-((h.getUTCDay()+6)%7)*86400000).toISOString().slice(0,10); };
 
 /* ---------- Avatares de tienda ---------- */
 const AV_TIENDA = {"dragon": ["Dragón", 250], "unicornio": ["Unicornio", 250], "buho": ["Búho", 150], "pinguino": ["Pingüino", 150], "rana": ["Rana", 120], "elefante": ["Elefante", 180], "pulpo": ["Pulpo", 200], "ajolote": ["Ajolote", 220]};
@@ -822,73 +837,73 @@ async function comprarRobux(id){
 async function comprarAvatar(id,k){
   const a=AV_TIENDA[k]; if(!a || !await pedirCodigo(id)) return;
   try{ await cargarExtras(); }catch(e){ return alert("Sin conexión."); }
-  if(!puedeUsar(id,k)){
-    if(await ventana(`¿Comprar ${a[0]} por ${a[1]} monedas?`,[["Sí, comprar",true]])!==true) return;
-    if(!await guardarJuego(id,j=>{
-      if(resumen(id).monedas<a[1] || (j.avatares||{})[k]) return false;
-      j.gastado+=a[1]; j.avatares={...j.avatares,[k]:true};
-    })) return;
-    confeti();
-  }
-  try{ await escribir("perfiles/"+id,k); perfiles[id]=k; pintar(); }catch(e){ alert("No se pudo guardar."); }
+  if(puedeUsar(id,k)) return;
+  if(await ventana(`¿Comprar ${a[0]} por ${a[1]} monedas?`,[["Sí, comprar",true]])!==true) return;
+  if(!await guardarJuego(id,j=>{
+    if(resumen(id).monedas<a[1] || (j.avatares||{})[k]) return false;
+    j.gastado+=a[1]; j.avatares={...j.avatares,[k]:true};
+  })) return;
+  confeti(); await ventana(`🎉 ¡Listo! Búsquelo en el perfil de ${nombreDe(id)}, en “Elegir avatar”`,[]);
 }
 // Un elemento por cada 3 libros leídos
 const cupos = (j,r) => Math.floor(r.libros/3)-Object.keys(j.elementos||{}).length;
-async function ponerElemento(id,k){
-  if(!ELEMENTOS[k] || !await pedirCodigo(id)) return;
+// Pone un estilo que ya tiene, o desbloquea un elemento con sus libros
+async function miEstilo(id){
+  if(!await pedirCodigo(id)) return;
   try{ await cargarExtras(); }catch(e){ return alert("Sin conexión."); }
+  const j=J(id), r=resumen(id), n=cupos(j,r);
+  const k=await new Promise(res=>{
+    const d=$("#dlg");
+    const op=(k,nom,txt,no)=>muestra(k,nom,`<button data-v="${k}" ${no?"disabled":""}>${txt}</button>`);
+    const mios=Object.keys(TIENDA).filter(k=>(j.temas||{})[k]);
+    d.innerHTML=`<h2>🎨 Mi estilo</h2><button data-v="" style="width:100%">🌓 Claro / oscuro</button>
+      ${mios.length?`<div class="muestras">${mios.map(k=>op(k,TIENDA[k][0],j.tema===k?"✔ Puesto":"Usar")).join("")}</div>`:`<div class="dato">Los estilos que compre en la Tienda aparecerán aquí</div>`}
+      <div class="dato"><b>🌟 Elementos:</b><span>${n>0?`¡Puede desbloquear ${n}!`:`Faltan ${3-r.libros%3} libros`}</span></div>
+      <div class="muestras">${Object.entries(ELEMENTOS).map(([k,nom])=>{ const t=(j.elementos||{})[k]; return op(k,nom,j.tema===k?"✔ Puesto":t?"Usar":n>0?"🔓 Elegir":"🔒 3 libros",!t&&n<1); }).join("")}</div>
+      <button id="no" style="width:100%;margin-top:10px">Cancelar</button>`;
+    d.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{d.close();res(b.dataset.v)});
+    d.querySelector("#no").onclick=()=>{d.close();res(null)};
+    d.oncancel=()=>res(null);
+    d.showModal(); d.scrollTop=0;
+  });
+  if(k===null) return;
   await guardarJuego(id,j=>{
-    if(!(j.elementos||{})[k]){
+    if(ELEMENTOS[k] && !(j.elementos||{})[k]){
       if(cupos(j,resumen(id))<1) return false;
       j.elementos={...j.elementos,[k]:true};
     }
+    if(TIENDA[k] && !(j.temas||{})[k]) return false;
     j.tema=k;
   });
 }
 const muestra = (k,nombre,boton) => `<div class="muestra" data-tema="${k}">${nombre}<div class="puntos">${[1,2,3,4].map(i=>`<i style="background:var(--a${i})"></i>`).join("")}</div>${boton}</div>`;
-function extrasTienda(id,r,j){
-  const falta=Math.max(0,ajustes.robux-r.monedas);
-  const robux=caja(id,"💎 Robux · premio grande",`<div class="dato"><span>${esc(ajustes.robuxNombre)}</span><button data-x="robux" data-id="${id}" ${falta?"disabled":""}>🪙 ${ajustes.robux}</button></div>
-    <div class="barra"><i style="width:${Math.max(0,Math.min(100,r.monedas/ajustes.robux*100))}%"></i></div><div class="dato"><span>${falta?`Le faltan ${falta} monedas. ¡A ahorrar!`:"¡Ya le alcanza!"}</span></div>`
-    + Object.values(j.canjes).map(c=>`<div class="dato"><span>🎟️ ${esc(c.n)}</span><span>por entregar</span></div>`).join(""));
-  const avatares=caja(id,"🐲 Tienda de avatares",`<div class="muestras">${Object.entries(AV_TIENDA).map(([k,[n,c]])=>{
-    const tiene=puedeUsar(id,k), puesto=perfiles[id]===k;
-    return `<div class="muestra avt">${dibujo(k)}${n}<button data-x="comprarAv" data-id="${id}" data-k="${k}" ${puesto||(!tiene&&r.monedas<c)?"disabled":""}>${puesto?"✔ Puesto":tiene?"Usar":"🔒 🪙 "+c}</button></div>`;
-  }).join("")}</div>`);
-  const n=cupos(j,r);
-  const elementos=caja(id,"🌟 Estilos de los elementos",`<div class="dato"><span>${n>0?`¡Puede desbloquear ${n}!`:`Faltan ${3-r.libros%3} libros para desbloquear otro`}</span></div><div class="muestras">${Object.entries(ELEMENTOS).map(([k,nom])=>{
-    const tiene=(j.elementos||{})[k], puesto=j.tema===k;
-    return muestra(k,nom,`<button data-x="elemento" data-id="${id}" data-k="${k}" ${puesto||(!tiene&&n<1)?"disabled":""}>${puesto?"✔ Puesto":tiene?"Usar":n>0?"🔓 Elegir":"🔒 3 libros"}</button>`);
-  }).join("")}</div>`);
-  return robux+avatares+elementos;
-}
-// Comprar o poner un estilo; "" = el claro/oscuro del dispositivo
-async function estiloTienda(id,k){
-  if(k && !TIENDA[k]) return;
-  if(!await pedirCodigo(id)) return;
+async function comprarEstilo(id,k){
+  const t=TIENDA[k]; if(!t || !await pedirCodigo(id)) return;
   try{ await cargarExtras(); }catch(e){ return alert("Sin conexión."); }
-  const tiene=!k || (J(id).temas||{})[k];
-  if(!tiene && await ventana(`¿Comprar ${TIENDA[k][0]} por ${TIENDA[k][1]} monedas?`,[["Sí, comprar",true]])!==true) return;
-  let faltan=false;
-  await guardarJuego(id,j=>{
-    if(k && !(j.temas||{})[k]){
-      if(resumen(id).monedas<TIENDA[k][1]){ faltan=true; return false; }
-      j.gastado+=TIENDA[k][1]; j.temas={...j.temas,[k]:true};
-    }
-    j.tema=k;
-  });
-  if(faltan) await ventana("Todavía faltan monedas",[]);
+  if((J(id).temas||{})[k]) return;
+  if(await ventana(`¿Comprar ${t[0]} por ${t[1]} monedas?`,[["Sí, comprar",true]])!==true) return;
+  if(!await guardarJuego(id,j=>{
+    if(resumen(id).monedas<t[1] || (j.temas||{})[k]) return false;
+    j.gastado+=t[1]; j.temas={...j.temas,[k]:true};
+  })) return;
+  confeti(); await ventana(`🎉 ¡Listo! Búsquelo en el perfil de ${nombreDe(id)}, en “Mi estilo”`,[]);
 }
-function tienda(id,r,j){
+let tiendaDe = NINOS[0][0];
+function tienda(){
+  const quienes=`<div class="periodo" style="flex-wrap:wrap">${NINOS.map(([id,n,c])=>`<button data-x="quien" data-id="${id}" ${tiendaDe===id?`style="background:${c};color:#fff"`:""}>${n}</button>`).join("")}</div>`;
+  const id=tiendaDe, r=resumen(id), j=J(id);
   const resto=Math.max(0,TOPE_SEMANA-comprado(j))/60;
   const tiempo=[10,15,30].map(m=>`<div class="dato"><span>⏱️ ${m} minutos</span><button data-x="tiempo" data-id="${id}" data-i="${m}" ${m<=resto&&r.monedas>=m*ajustes.precio?"":"disabled"}>🪙 ${m*ajustes.precio}</button></div>`).join("");
-  const estilos=Object.entries(TIENDA).map(([k,[n,c]])=>{
-    const tiene=(j.temas||{})[k], puesto=j.tema===k;
-    return `<div class="muestra" data-tema="${k}">${n}<div class="puntos">${[1,2,3,4].map(i=>`<i style="background:var(--a${i})"></i>`).join("")}</div>
-      <button data-x="estilo" data-id="${id}" data-k="${k}" ${puesto||(!tiene&&r.monedas<c)?"disabled":""}>${puesto?"✔ Puesto":tiene?"Usar":"🔒 🪙 "+c}</button></div>`;
-  }).join("");
-  return extrasTienda(id,r,j) + caja(id,`🛍️ Tienda de tiempo · tiene 🪙 ${r.monedas}`, tiempo+`<div class="dato"><span>Esta semana puede comprar ${resto} min más</span></div>`)
-    + caja(id,"🎨 Tienda de estilos", `<button data-x="estilo" data-id="${id}" data-k="" style="width:100%;margin-top:8px" ${j.tema?"":"disabled"}>🌓 Claro / oscuro (gratis)</button><div class="muestras">${estilos}</div>`);
+  const boton=(x,k,tiene,c)=>`<button data-x="${x}" data-id="${id}" data-k="${k}" ${tiene||r.monedas<c?"disabled":""}>${tiene?"✔ Ya lo tiene":"🪙 "+c}</button>`;
+  const falta=Math.max(0,ajustes.robux-r.monedas);
+  return quienes
+    + `<div class="libre">${nombreDe(id)} tiene 🪙 ${r.monedas} monedas</div>`
+    + caja(id,"⏱️ Tiempo", tiempo+`<div class="dato"><span>Esta semana puede comprar ${resto} min más</span></div>`)
+    + caja(id,"💎 Robux · premio grande",`<div class="dato"><span>${esc(ajustes.robuxNombre)}</span><button data-x="robux" data-id="${id}" ${falta?"disabled":""}>🪙 ${ajustes.robux}</button></div>
+        <div class="barra"><i style="width:${Math.max(0,Math.min(100,r.monedas/ajustes.robux*100))}%"></i></div><div class="dato"><span>${falta?`Faltan ${falta} monedas. ¡A ahorrar!`:"¡Ya le alcanza!"}</span></div>`
+        + Object.values(j.canjes).map(c=>`<div class="dato"><span>🎟️ ${esc(c.n)}</span><span>por entregar</span></div>`).join(""))
+    + caja(id,"🐲 Avatares",`<div class="muestras">${Object.entries(AV_TIENDA).map(([k,[n,c]])=>`<div class="muestra avt">${dibujo(k)}${n}${boton("comprarAv",k,puedeUsar(id,k),c)}</div>`).join("")}</div>`)
+    + caja(id,"🎨 Estilos",`<div class="muestras">${Object.entries(TIENDA).map(([k,[n,c]])=>muestra(k,n,boton("estilo",k,(j.temas||{})[k],c))).join("")}</div>`);
 }
 async function sacarAlcancia(id){
   if(![0,6].includes(new Date(mediodia(dia)).getUTCDay())) return ventana("🐷 La alcancía se abre sábado y domingo. Su tiempo no vence.",[]);
@@ -916,12 +931,20 @@ async function marcarLibro(id,k){
 }
 // Solo papá. valor "" = sin leer
 const fijarLibro = (id,k,v) => guardarJuego(id,j=>{ const l={...j.libros}; if(v) l[k]=v; else delete l[k]; j.libros=l; });
+const abiertas = new Set();
+// Muestra solo las primeras filas, con botón para ver todas
+function resumida(clave,filas,max=4){
+  if(filas.length<=max) return filas.join("");
+  const todo=abiertas.has(clave);
+  return (todo?filas:filas.slice(0,max)).join("")+`<button data-x="ver" data-k="${clave}" style="width:100%;margin-top:12px">${todo?"▲ Ver menos":`▼ Ver todos (${filas.length})`}</button>`;
+}
 function misLibros(id,j,r){
-  const l=catalogo().map(([k,t])=>{
+  const peso = k => ({pend:0,undefined:1})[(j.libros||{})[k]] ?? 2; // pendientes y sin leer primero
+  const filas=catalogo().sort((a,b)=>peso(a[0])-peso(b[0])).map(([k,t])=>{
     const e=(j.libros||{})[k];
     return `<div class="dato"><span>${esc(t)}</span><button data-x="leido" data-id="${id}" data-k="${k}" ${e?"disabled":""}>${e?ESTADO_LIBRO[e]:"¡Lo leí!"}</button></div>`;
-  }).join("");
-  return caja(id,`📚 Mis libros · ${r.libros} leídos`, (l||`<div class="dato">Papá todavía no agrega libros</div>`)+`<div class="dato">Cada libro confirmado suma 1 hora a la alcancía</div>`);
+  });
+  return caja(id,`📚 Mis libros · ${r.libros} leídos`, (resumida("libros-"+id,filas)||`<div class="dato">Papá todavía no agrega libros</div>`)+`<div class="dato">Cada libro confirmado suma 1 hora a la alcancía</div>`);
 }
 
 async function verNota(id){
@@ -942,7 +965,7 @@ async function elegirSonido(id){
 function pedirTexto(titulo,valor,largo){
   return new Promise(res=>{
     const d=$("#dlg");
-    d.innerHTML=`<h2>${titulo}</h2><form><textarea rows="${largo||4}" maxlength="600"></textarea>
+    d.innerHTML=`<h2>${titulo}</h2><form><textarea rows="${largo||4}" maxlength="30000"></textarea>
       <div class="botones"><button type="button" id="no" style="flex:1">Cancelar</button><button style="flex:1;background:var(--main);color:#fff">Guardar</button></div></form>`;
     const t=d.querySelector("textarea"); t.value=valor||"";
     d.querySelector("form").onsubmit=e=>{e.preventDefault();d.close();res(t.value.trim())};
@@ -988,23 +1011,32 @@ $("#tema").onclick = () => {
   modo = modo==="oscuro" ? "claro" : "oscuro";
   try{ localStorage.setItem("modo",modo); }catch(e){}
   aplicarTema();
-  if(NINOS.some(n=>n[0]===vista) && J(vista).tema) aviso("Aquí se ve su estilo comprado. Cámbielo en la Tienda de estilos.");
+  if(NINOS.some(n=>n[0]===vista) && J(vista).tema) aviso("Aquí se ve su estilo comprado. Cámbielo en “Mi estilo”.");
 };
 const caja = (id,titulo,cuerpo) => `<section class="nino" style="--c:${colorDe(id)}"><div class="titulo">${titulo}</div>${cuerpo}</section>`;
+function progreso(e,n,valor,meta,c){
+  const ok=valor>=meta;
+  return `<div class="dato"><span>${e} ${n}</span><span>${ok?"✅":""} 🪙${c}</span></div><div class="barra"><i style="width:${Math.min(100,valor/meta*100)}%"></i></div>`;
+}
+function retos(id,r){
+  const logrados=LOGROS.filter(([,,k,m])=>r[k]>=m).length;
+  const orden=[...LOGROS].sort((a,b)=>(r[a[2]]>=a[3])-(r[b[2]]>=b[3]));
+  return caja(id,"🎯 Desafíos de la semana", DESAFIOS.map(([e,n,k,m,c])=>progreso(e,n,r.semana[k],m,c)).join(""))
+    + caja(id,`🏆 Logros · ${logrados} de ${LOGROS.length}`, resumida("logros-"+id,orden.map(([e,n,k,m,c])=>progreso(e,n,r[k],m,c)),3));
+}
 function zonaJuego(id){
   const r=resumen(id), j=J(id), k=perfiles[id];
   const hoyT=Object.values(j.tareas[dia]||{});
   const pet=AVATARES[k]?`<div class="mascota" style="width:${Math.min(150,60+r.nivel*8)}px">${dibujo(k)}</div>`:`<div class="vacio">Elija un avatar para tener mascota</div>`;
   return (j.nota&&!j.nota.leida?`<button class="libre" style="width:100%" data-x="nota" data-id="${id}">💌 Tiene un mensaje de papá</button>`:"")
   + caja(id,"🐾 Mi mascota · nivel "+r.nivel, pet+`<div class="barra"><i style="width:${r.avance*100}%"></i></div>
-      <div class="dato"><span>🪙 ${r.monedas} monedas</span><span>🔥 Racha: ${r.racha} ${r.racha===1?"día":"días"}</span></div>
-      <div class="medallas">${MEDALLAS.map(([e,n,ok])=>`<span class="${ok(r)?"":"no"}"><b>${e}</b>${n}</span>`).join("")}</div>`)
+      <div class="dato"><span>🪙 ${r.monedas} monedas</span><span>🔥 Racha: ${r.racha} ${r.racha===1?"día":"días"}</span></div>`)
   + caja(id,"🧹 Tareas de hoy", lista(ajustes.tareas).map((t,i)=>{
       const h=hoyT.find(x=>x.n===t.n);
       return `<div class="dato"><span>${esc(t.n)} · 🪙${t.c}</span><button data-x="tarea" data-id="${id}" data-i="${i}" ${h?"disabled":""}>${h?(h.ok?"✅ Aprobada":"⏳ Por aprobar"):"¡Hecha!"}</button></div>`;
     }).join(""))
   + misLibros(id,j,r)
-  + tienda(id,r,j)
+  + retos(id,r)
   + caja(id,"🐷 Alcancía de tiempo", `<div class="dato"><span>${horas(r.alcancia)} guardados</span><button data-x="alcancia" data-id="${id}">Sacar tiempo</button></div>`)
   + `<div class="extra" style="margin-bottom:14px"><button data-x="sonido" data-id="${id}">🎵 Mi alarma</button></div>`;
 }
@@ -1046,7 +1078,7 @@ function panelPapa(){
       + b("dormir",ajustes.dormir?`🌙 Dormir: ${ajustes.desde} a ${ajustes.hasta} (activado)`:"🌙 Horario de dormir: apagado")
       + b("ojos",`👀 Descanso de ojos: ${ajustes.ojos?"cada "+ajustes.ojos+" min":"apagado"}`))
     + sec("📚 Libros por revisar", porRevisar.join("")||`<div class="dato">No hay pendientes</div>`)
-    + sec("📖 Lista de libros", b("nuevoLibro","➕ Agregar libros") + catalogo().map(([k,t])=>`<div class="dato"><span>${esc(t)}</span><button data-x="borrarLibro" data-k="${k}">🗑️</button></div>`).join(""))
+    + sec("📖 Lista de libros", b("nuevoLibro","➕ Agregar libros") + resumida("lista-papa",catalogo().map(([k,t])=>`<div class="dato"><span>${esc(t)}</span><button data-x="borrarLibro" data-k="${k}">🗑️</button></div>`)))
     + sec("🏷️ Registro de recompensas", `<div class="dato">Toque un nombre para revisar o cambiar sus libros</div>`+NINOS.map(([id,n])=>b("registroL",n,`data-id="${id}"`)).join(""))
     + sec("🧹 Tareas por aprobar", pend.join("")||`<div class="dato">No hay pendientes</div>`)
     + (canj.length?sec("🎟️ Premios por entregar", canj.join("")):"")
@@ -1064,8 +1096,10 @@ async function accionPapa(x,id,d,k){
   if(x==="salir"){ papaAbierto=false; pintar(); }
   if(x==="libro") await fijarLibro(id,k,d);
   if(x==="nuevoLibro"){
-    const t=await pedirTexto("Un libro por línea","",8);
-    if(t){ const nuevos={...(await leer("ajustes"))?.libros}; t.split("\n").map(l=>l.trim()).filter(Boolean).forEach((l,i)=>nuevos["b"+Date.now()+i]=l); await guardarAjustes({libros:nuevos}); }
+    const t=await pedirTexto("Pegue o escriba un libro por línea","",10);
+    if(t){ const nuevos={...(await leer("ajustes"))?.libros}; const ya=new Set(Object.values(nuevos).map(x=>x.toLowerCase())); let n=0;
+      t.split("\n").map(l=>l.trim()).filter(Boolean).forEach((l,i)=>{ if(!ya.has(l.toLowerCase())){ ya.add(l.toLowerCase()); nuevos["b"+Date.now()+"_"+i]=l; n++; } });
+      if(await guardarAjustes({libros:nuevos})) aviso(`📚 Se agregaron ${n} libros`); }
   }
   if(x==="borrarLibro" && await ventana("¿Quitar este libro de la lista? Lo ya ganado se conserva",[["Sí, quitar",true]])===true){
     const l={...(await leer("ajustes"))?.libros}; delete l[k]; await guardarAjustes({libros:l});
@@ -1103,9 +1137,12 @@ document.addEventListener("click",e=>{
   else if(x==="tiempo") comprarTiempo(id,+i);
   else if(x==="robux") comprarRobux(id);
   else if(x==="comprarAv") comprarAvatar(id,k);
-  else if(x==="elemento") ponerElemento(id,k);
   else if(x==="leido") marcarLibro(id,k);
-  else if(x==="estilo") estiloTienda(id,b.dataset.k);
+  else if(x==="estilo") comprarEstilo(id,k);
+  else if(x==="miEstilo") miEstilo(id);
+  else if(x==="quien"){ tiendaDe=id; pintar(); }
+  else if(x==="irTienda"){ tiendaDe=id; vista="tienda"; papaAbierto=false; pintar(); scrollTo(0,0); }
+  else if(x==="ver"){ abiertas.has(k)?abiertas.delete(k):abiertas.add(k); pintar(); }
   else if(x==="alcancia") sacarAlcancia(id);
   else if(x==="nota") verNota(id);
   else if(x==="sonido") elegirSonido(id);
