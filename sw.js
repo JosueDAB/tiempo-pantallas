@@ -1,7 +1,7 @@
 /* Tiempo de Pantallas · funciona sin internet.
    Guarda una copia de la app; si hay internet la actualiza en segundo plano
    (la versión nueva se ve la siguiente vez que se abre la app). */
-const VERSION = "tp-v36";
+const VERSION = "tp-v39";
 const ARCHIVOS = ["./", "index.html", "manifest.json", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
